@@ -50,7 +50,7 @@ export class MainController {
         this.dropZone = document.getElementById("dropTrack");
         this.fileInput = document.getElementById("trackFileInput");
         this.micBtn = document.getElementById("microphone");
-        this.sampleBtn = document.getElementById("playNormlicht");
+        this.sampleBtn = document.getElementById("playDefault");
 
         this.playPauseBtn = document.getElementById("playAudio");
         this.muteBtn = document.getElementById("volumecontrol");
@@ -236,10 +236,10 @@ export class MainController {
                 const ctx = this.audioHandler.getOrCreateContext();
                 if (ctx.state === "suspended") ctx.resume().catch(() => {});
 
-                this._setLoading(true, "Loading sample track (Normlicht - Down The Pits)...");
+                this._setLoading(true, "Loading sample track (Soulwriter - Aldous Huxley Was Right (2021))...");
                 await this.audioHandler.loadSampleTrack("music/AldousHuxleyWasRight2021_Master.mp3");
                 this._setLoading(false);
-                await this._enterVisualizer("Normlicht - Down The Pits", true);
+                await this._enterVisualizer("Soulwriter - Aldous Huxley Was Right (2021)", true);
             } catch (err) {
                 console.error("Failed to load sample track:", err);
                 this._setLoading(false, `Failed to load sample track: ${err.message}`);
