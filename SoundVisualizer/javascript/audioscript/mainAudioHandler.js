@@ -145,7 +145,7 @@ class AudioHandler {
         this.readyToPlay = true;
     }
 
-    async loadSampleTrack(url = "music/Normlicht-DownThePits.mp3") {
+    async loadSampleTrack(url = "music/AldousHuxleyWasRight2021_Master.mp3") {
         this.getOrCreateContext();
         this.stop();
         this._initNodes();

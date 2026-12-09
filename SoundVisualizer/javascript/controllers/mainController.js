@@ -237,7 +237,7 @@ export class MainController {
                 if (ctx.state === "suspended") ctx.resume().catch(() => {});
 
                 this._setLoading(true, "Loading sample track (Normlicht - Down The Pits)...");
-                await this.audioHandler.loadSampleTrack("music/Normlicht-DownThePits.mp3");
+                await this.audioHandler.loadSampleTrack("music/AldousHuxleyWasRight2021_Master.mp3");
                 this._setLoading(false);
                 await this._enterVisualizer("Normlicht - Down The Pits", true);
             } catch (err) {
