@@ -2,11 +2,12 @@ import * as THREE from "three";
 import { createDualShaderWireframe } from "../../utils/util.js";
 
 /**
- * Central sculptural 1px wireframe TorusKnot with depth-occluding shaded core (GPU FFT).
+ * Central sculptural TorusKnot with crisp ~1px synthwave squares (matching Torus)
+ * while pulsating along the original vertex lines (GPU FFT).
  */
 export class TorusKnot {
     constructor(fftTexture) {
-        const geometry = new THREE.TorusKnotGeometry(78, 22, 160, 24, 2, 3);
+        const geometry = new THREE.TorusKnotGeometry(78, 22, 128, 20, 2, 3);
 
         this.dual = createDualShaderWireframe({
             geometry,
@@ -14,15 +15,15 @@ export class TorusKnot {
             name: "mainTorusKnotMesh",
             color: 0x38bdf8,
             accentColor: 0xf472b6,
-            coreInset: 0.9,
-            opacity: 0.92,
+            opacity: 0.95,
             amplitude: 34.0,
+            gridDensity: [128, 20],
             fftTexture,
-            quadGrid: false
+            quadGrid: true
         });
 
         this.geometry = geometry;
-        this.mesh = this.dual.group;
+        this.mesh = this.dual.mesh;
     }
 
     getMesh() {

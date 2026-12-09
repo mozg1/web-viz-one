@@ -2,11 +2,12 @@ import * as THREE from "three";
 import { createDualShaderWireframe } from "../../utils/util.js";
 
 /**
- * Central audio-reactive 1px wireframe sphere with depth-occluding shaded core (GPU FFT).
+ * Central audio-reactive sphere with crisp ~1px synthwave squares (matching Torus)
+ * while pulsating along the original vertex lines (GPU FFT).
  */
 export class SphereMain {
     constructor(fftTexture) {
-        const geometry = new THREE.SphereGeometry(115, 64, 48);
+        const geometry = new THREE.SphereGeometry(115, 48, 32);
 
         this.dual = createDualShaderWireframe({
             geometry,
@@ -14,15 +15,15 @@ export class SphereMain {
             name: "mainSphereMesh",
             color: 0x38bdf8,
             accentColor: 0xf472b6,
-            coreInset: 1.2,
-            opacity: 0.92,
+            opacity: 0.95,
             amplitude: 52.0,
+            gridDensity: [48, 32],
             fftTexture,
-            quadGrid: false
+            quadGrid: true
         });
 
         this.geometry = geometry;
-        this.mesh = this.dual.group;
+        this.mesh = this.dual.mesh;
     }
 
     getMesh() {

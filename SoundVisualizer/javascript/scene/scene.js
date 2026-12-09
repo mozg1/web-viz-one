@@ -174,11 +174,14 @@ export class Scene {
         this.composer.addPass(this.bloomPass);
         this.composer.addPass(this.outputPass);
 
-        // Performance Stats overlay (top-left, subtle)
+        // Performance Stats overlay (bottom-left so top-left stays clean for the EQ drawer)
         this.stats = new Stats();
         this.stats.showPanel(0);
         this.stats.dom.style.opacity = "0.7";
         this.stats.dom.style.zIndex = "25";
+        this.stats.dom.style.top = "auto";
+        this.stats.dom.style.bottom = "16px";
+        this.stats.dom.style.left = "16px";
         document.body.appendChild(this.stats.dom);
 
         // Reusable scratch colors (zero per-frame Color allocations)

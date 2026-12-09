@@ -70,9 +70,62 @@ export class MainController {
         this.layersAllOffBtn = document.getElementById("layersAllOff");
         this._layerCheckboxes = new Map();
 
+        this.eqDrawer = document.getElementById("eqDrawer");
+        this.eqDrawerToggle = document.getElementById("eqDrawerToggle");
+        this.eqResetBtn = document.getElementById("eqResetBtn");
+        this.eqPresetBassBtn = document.getElementById("eqPresetBass");
+        this.eqPresetNoBassBtn = document.getElementById("eqPresetNoBass");
+        this.eqPresetVocalBtn = document.getElementById("eqPresetVocal");
+        this.eqPresetBrightBtn = document.getElementById("eqPresetBright");
+        this.eqBands = {
+            low: {
+                slider: document.getElementById("eqSliderLow"),
+                val: document.getElementById("eqValLow"),
+                kill: document.getElementById("eqKillLow")
+            },
+            mid: {
+                slider: document.getElementById("eqSliderMid"),
+                val: document.getElementById("eqValMid"),
+                kill: document.getElementById("eqKillMid")
+            },
+            high: {
+                slider: document.getElementById("eqSliderHigh"),
+                val: document.getElementById("eqValHigh"),
+                kill: document.getElementById("eqKillHigh")
+            }
+        };
+
         this._buildLayerDrawer();
+        this._syncEqUi(this.audioHandler.getEqState());
         this._bindEvents();
         this._showReadyOverlay();
+    }
+
+    _formatDb(val) {
+        const num = Number(val);
+        const sign = num > 0 ? "+" : "";
+        return `${sign}${num.toFixed(1)} dB`;
+    }
+
+    _syncEqUi(state) {
+        for (const band of ["low", "mid", "high"]) {
+            const ui = this.eqBands[band];
+            if (!ui || !ui.slider) continue;
+            const db = state.eq[band];
+            const killed = Boolean(state.killed[band]);
+            ui.slider.value = String(db);
+            if (ui.val) {
+                ui.val.textContent = killed ? "-∞ dB" : this._formatDb(db);
+            }
+            if (ui.kill) {
+                ui.kill.classList.toggle("active", killed);
+                ui.kill.setAttribute("aria-pressed", String(killed));
+            }
+            const container = ui.slider.closest(".eq-band");
+            if (container) {
+                container.classList.toggle("killed", killed);
+            }
+        }
     }
 
     _buildLayerDrawer() {
@@ -130,6 +183,9 @@ export class MainController {
         if (this.layerDrawer) {
             this.layerDrawer.classList.add("hidden");
         }
+        if (this.eqDrawer) {
+            this.eqDrawer.classList.add("hidden");
+        }
     }
 
     _setLoading(isLoading, message = "") {
@@ -152,8 +208,12 @@ export class MainController {
         if (this.layerDrawer) {
             this.layerDrawer.classList.remove("hidden");
         }
+        if (this.eqDrawer) {
+            this.eqDrawer.classList.remove("hidden");
+        }
         if (this.trackLabel) {
             this.trackLabel.textContent = label;
+            this.trackLabel.title = label;
         }
 
         this.scene.initializeVisualizerObjects();
@@ -171,11 +231,14 @@ export class MainController {
             this.scene.activateAnimation();
             if (this._currentTrackName && this.trackLabel) {
                 this.trackLabel.textContent = this._currentTrackName;
+                this.trackLabel.title = this._currentTrackName;
             }
         } else if (this.audioHandler.readyToPlay && !this.audioHandler.micAllowed) {
             // Track decoded cleanly, but browser requires a click/Space to start audio
             if (this.trackLabel) {
-                this.trackLabel.textContent = `${this._currentTrackName} — click Play to start`;
+                const msg = `${this._currentTrackName} — click Play to start`;
+                this.trackLabel.textContent = msg;
+                this.trackLabel.title = msg;
             }
         }
         this._updatePlayButton();
@@ -404,6 +467,75 @@ export class MainController {
         if (this.layersAllOffBtn) {
             this.layersAllOffBtn.addEventListener("click", () => {
                 this._syncLayerCheckboxes(this.scene.setAllLayers("none"));
+            });
+        }
+
+        // Slide-out 3-Band Live EQ drawer toggle, sliders, Kill switches & presets
+        if (this.eqDrawer && this.eqDrawerToggle) {
+            this.eqDrawerToggle.addEventListener("click", () => {
+                const isCollapsed = this.eqDrawer.classList.toggle("collapsed");
+                this.eqDrawerToggle.setAttribute("aria-expanded", String(!isCollapsed));
+            });
+
+            ["pointerdown", "wheel"].forEach((evt) => {
+                this.eqDrawer.addEventListener(evt, (e) => e.stopPropagation());
+            });
+        }
+
+        for (const band of ["low", "mid", "high"]) {
+            const ui = this.eqBands[band];
+            if (!ui) continue;
+
+            if (ui.slider) {
+                ui.slider.addEventListener("input", (e) => {
+                    const db = parseFloat(e.target.value);
+                    if (this.audioHandler.eqKilled[band]) {
+                        this.audioHandler.toggleEqKill(band);
+                    }
+                    this.audioHandler.setEqBand(band, db);
+                    this._syncEqUi(this.audioHandler.getEqState());
+                });
+
+                ui.slider.addEventListener("dblclick", () => {
+                    if (this.audioHandler.eqKilled[band]) {
+                        this.audioHandler.toggleEqKill(band);
+                    }
+                    this.audioHandler.setEqBand(band, 0);
+                    this._syncEqUi(this.audioHandler.getEqState());
+                });
+            }
+
+            if (ui.kill) {
+                ui.kill.addEventListener("click", () => {
+                    this.audioHandler.toggleEqKill(band);
+                    this._syncEqUi(this.audioHandler.getEqState());
+                });
+            }
+        }
+
+        if (this.eqResetBtn) {
+            this.eqResetBtn.addEventListener("click", () => {
+                this._syncEqUi(this.audioHandler.resetEq());
+            });
+        }
+        if (this.eqPresetBassBtn) {
+            this.eqPresetBassBtn.addEventListener("click", () => {
+                this._syncEqUi(this.audioHandler.setEqPreset(9, -2, 1));
+            });
+        }
+        if (this.eqPresetNoBassBtn) {
+            this.eqPresetNoBassBtn.addEventListener("click", () => {
+                this._syncEqUi(this.audioHandler.setEqPreset(-24, 1, 2));
+            });
+        }
+        if (this.eqPresetVocalBtn) {
+            this.eqPresetVocalBtn.addEventListener("click", () => {
+                this._syncEqUi(this.audioHandler.setEqPreset(-10, 8, -6));
+            });
+        }
+        if (this.eqPresetBrightBtn) {
+            this.eqPresetBrightBtn.addEventListener("click", () => {
+                this._syncEqUi(this.audioHandler.setEqPreset(-2, 1, 9));
             });
         }
 

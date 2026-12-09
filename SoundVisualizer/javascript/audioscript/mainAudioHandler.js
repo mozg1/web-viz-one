@@ -8,10 +8,16 @@ class AudioHandler {
         this.audioContext = null;
         this.analyser = null;
         this.gainNode = null;
+        this.limiter = null;
+        this.eqNodes = null;
         this.source = null;
         this.micStream = null;
         this.micSource = null;
         this.audioBuffer = null;
+
+        // 3-band live DJ EQ state (in dB, applied BEFORE analyser so visuals + audio both react)
+        this.eq = { low: 0, mid: 0, high: 0 };
+        this.eqKilled = { low: false, mid: false, high: false };
 
         this.fftSize = 4096;
         this.smoothingTimeConstant = 0.74;
@@ -82,9 +88,10 @@ class AudioHandler {
     }
 
     /**
-     * Set up a clean single-path audio graph:
-     *   track: source -> analyser -> gainNode -> destination
-     *   mic:   micSource -> analyser (not routed to speakers to prevent feedback)
+     * Set up a clean single-path audio graph with a 3-band BiquadFilter EQ BEFORE analyser
+     * so every live remix adjustment affects BOTH the audio and the 3D FFT visualization:
+     *   track: source -> eqLow -> eqMid -> eqHigh -> analyser -> gainNode -> limiter -> destination
+     *   mic:   micSource -> eqLow -> eqMid -> eqHigh -> analyser (no speaker routing = zero feedback)
      */
     _initNodes() {
         if (!this.analyser) {
@@ -95,11 +102,90 @@ class AudioHandler {
             this.analyser.maxDecibels = -15;
         }
 
+        if (!this.eqNodes) {
+            const low = this.audioContext.createBiquadFilter();
+            low.type = "lowshelf";
+            low.frequency.value = 200;
+
+            const mid = this.audioContext.createBiquadFilter();
+            mid.type = "peaking";
+            mid.frequency.value = 1000;
+            mid.Q.value = 1.0;
+
+            const high = this.audioContext.createBiquadFilter();
+            high.type = "highshelf";
+            high.frequency.value = 4500;
+
+            low.connect(mid);
+            mid.connect(high);
+            high.connect(this.analyser);
+
+            this.eqNodes = { low, mid, high };
+            this._applyAllEqBands();
+        }
+
         if (!this.gainNode) {
             this.gainNode = this.audioContext.createGain();
             this.gainNode.gain.value = this.isMuted ? 0 : this.volume;
-            this.gainNode.connect(this.audioContext.destination);
+
+            // Gentle master limiter prevents harsh speaker clipping when boosting EQ bands
+            this.limiter = this.audioContext.createDynamicsCompressor();
+            this.limiter.threshold.value = -3;
+            this.limiter.knee.value = 6;
+            this.limiter.ratio.value = 12;
+            this.limiter.attack.value = 0.003;
+            this.limiter.release.value = 0.15;
+
+            this.gainNode.connect(this.limiter);
+            this.limiter.connect(this.audioContext.destination);
         }
+    }
+
+    _applyEqBand(band) {
+        if (!this.eqNodes || !this.eqNodes[band] || !this.audioContext) return;
+        const targetDb = this.eqKilled[band] ? -36 : this.eq[band];
+        this.eqNodes[band].gain.setTargetAtTime(targetDb, this.audioContext.currentTime, 0.015);
+    }
+
+    _applyAllEqBands() {
+        this._applyEqBand("low");
+        this._applyEqBand("mid");
+        this._applyEqBand("high");
+    }
+
+    setEqBand(band, dbValue) {
+        if (!(band in this.eq)) return;
+        this.eq[band] = Math.max(-24, Math.min(12, Number(dbValue) || 0));
+        this._applyEqBand(band);
+    }
+
+    toggleEqKill(band) {
+        if (!(band in this.eqKilled)) return false;
+        this.eqKilled[band] = !this.eqKilled[band];
+        this._applyEqBand(band);
+        return this.eqKilled[band];
+    }
+
+    setEqPreset(lowDb, midDb, highDb) {
+        this.eq.low = Math.max(-24, Math.min(12, lowDb));
+        this.eq.mid = Math.max(-24, Math.min(12, midDb));
+        this.eq.high = Math.max(-24, Math.min(12, highDb));
+        this.eqKilled.low = false;
+        this.eqKilled.mid = false;
+        this.eqKilled.high = false;
+        this._applyAllEqBands();
+        return this.getEqState();
+    }
+
+    resetEq() {
+        return this.setEqPreset(0, 0, 0);
+    }
+
+    getEqState() {
+        return {
+            eq: { ...this.eq },
+            killed: { ...this.eqKilled }
+        };
     }
 
     _disconnectSources() {
@@ -200,8 +286,8 @@ class AudioHandler {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         this.micStream = stream;
         this.micSource = this.audioContext.createMediaStreamSource(stream);
-        // Connect mic ONLY to analyser (never to destination) to prevent audio feedback
-        this.micSource.connect(this.analyser);
+        // Connect mic through 3-band EQ -> analyser ONLY (never to destination) to prevent feedback
+        this.micSource.connect(this.eqNodes.low);
 
         this.sampleRate = this.audioContext.sampleRate;
         this.micAllowed = true;
@@ -249,7 +335,7 @@ class AudioHandler {
         this.source.buffer = this.audioBuffer;
         this.source.loop = true;
 
-        this.source.connect(this.analyser);
+        this.source.connect(this.eqNodes.low);
         this.analyser.connect(this.gainNode);
 
         const offset = this._pausedAt % this.audioBuffer.duration;
