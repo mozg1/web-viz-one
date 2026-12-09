@@ -1,0 +1,12 @@
+# IDE & OS metadata
+.idea/
+SoundVisualizer/.idea/
+*.iml
+.DS_Store
+__MACOSX/
+._*
+
+# Dependencies & logs
+node_modules/
+*.log
+.wrangler/

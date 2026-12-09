@@ -1,0 +1,13 @@
+{
+  "name": "threejs-sound-visualizer",
+  "version": "2.0.0",
+  "description": "Three.js WebGL 3D Wireframe Sound Visualizer with custom GLSL shaders and Web Audio API",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

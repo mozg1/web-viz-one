@@ -1,0 +1,75 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sound-visualizer
+  labels:
+    app: sound-visualizer
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: sound-visualizer
+  template:
+    metadata:
+      labels:
+        app: sound-visualizer
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+        - name: sound-visualizer
+          # Replace with your container registry image, e.g. gcr.io/<project>/sound-visualizer:latest
+          image: sound-visualizer:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: PORT
+              value: "8080"
+            - name: HOST
+              value: "0.0.0.0"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sound-visualizer
+  labels:
+    app: sound-visualizer
+spec:
+  type: ClusterIP
+  selector:
+    app: sound-visualizer
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

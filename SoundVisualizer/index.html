@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ThreeJS Sound Visualizer</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23050412'/%3E%3Cpolygon points='32,8 56,32 32,56 8,32' fill='none' stroke='%2322d3ee' stroke-width='3.5'/%3E%3Cpolygon points='32,18 46,32 32,46 18,32' fill='none' stroke='%23f43f9e' stroke-width='2.5'/%3E%3C/svg%3E">
+    <meta name="author" content="Alexander Zorin — Medieninformatik FBVI Beuth-Hochschule für Technik Berlin">
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+    }
+    </script>
+
+    <link rel="stylesheet" type="text/css" href="stylesheets/style.css?v=3">
+    <script type="module" src="visualizer.js?v=3"></script>
+</head>
+<body>
+
+<div id="drawing_container"></div>
+
+<div id="overlay">
+    <div class="overlay-card">
+        <h1 id="titleText">ThreeJS <span>SOUND VISUALIZER</span></h1>
+        <p class="subtitle">Real-time 3D WebGL Wireframe &amp; Shader Audio Visualizer</p>
+
+        <div id="spinner" class="spinner hidden" aria-label="Loading">
+            <span class="spinnerDot"></span>
+            <span class="spinnerDot"></span>
+            <span class="spinnerDot"></span>
+        </div>
+
+        <p id="statusText" class="status-text hidden"></p>
+
+        <div id="inputChooser">
+            <div id="dropTrack" class="drop-zone" role="button" tabindex="0">
+                <input type="file" id="trackFileInput" accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a,.webm" hidden>
+                <div id="dropTextTitle">Drag &amp; Drop Audio Track</div>
+                <span class="drop-hint">or click to browse (MP3, WAV, OGG, FLAC)</span>
+            </div>
+
+            <div class="action-row">
+                <button id="playNormlicht" class="primary-btn" type="button">
+                    Play Sample Track
+                </button>
+                <button id="microphone" class="secondary-btn" type="button">
+                    Use Microphone
+                </button>
+            </div>
+        </div>
+
+        <p id="impressText">
+            Built with Web Audio API &amp; Three.js (WebGL + GLSL + UnrealBloom).
+            Original music &amp; project by <a href="https://soundcloud.com/normlicht" target="_blank" rel="noopener noreferrer">Normlicht</a>.
+        </p>
+    </div>
+</div>
+
+<div id="controls" class="hidden">
+    <div class="controls-left">
+        <button id="playAudio" class="hud-btn primary" type="button">Pause</button>
+
+        <button id="volumecontrol" class="hud-icon-btn" type="button" aria-label="Mute" title="Mute / Unmute">
+            <svg class="icon-unmuted" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+            <svg class="icon-muted" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <line x1="23" y1="9" x2="17" y2="15"></line>
+                <line x1="17" y1="9" x2="23" y2="15"></line>
+            </svg>
+        </button>
+
+        <input type="range" id="volumeSlider" min="0" max="1" step="0.01" value="0.85" aria-label="Volume">
+        <span id="trackLabel" class="track-label"></span>
+    </div>
+
+    <div class="controls-right">
+        <select id="modeSelector" class="hud-select" aria-label="Color Palette" title="Color Palette">
+            <option value="mode80s">80s Synth</option>
+            <option value="modeDeepBlue">Deep Blue</option>
+            <option value="modeDarkRed">Code Red</option>
+        </select>
+
+        <select id="shapeSelector" class="hud-select" aria-label="Central 3D Sculpture" title="Central 3D Sculpture">
+            <option value="auto">Auto Shapes</option>
+            <option value="sphere">Sphere</option>
+            <option value="torusKnot">Torus Knot</option>
+            <option value="pyramid">Pyramids</option>
+            <option value="torus">Torus</option>
+        </select>
+
+        <label class="hud-toggle" title="Cinematic automatic camera orbit">
+            <input type="checkbox" id="cameraanimation">
+            <span>Move cam</span>
+        </label>
+
+        <label class="hud-toggle" title="Toggle UnrealBloom neon glow">
+            <input type="checkbox" id="bloomToggle" checked>
+            <span>Bloom</span>
+        </label>
+
+        <button id="chooseInput" class="hud-btn" type="button">Select input</button>
+    </div>
+</div>
+
+<!-- Top-Right Slide-Out Scene Objects Drawer -->
+<aside id="layerDrawer" class="layer-drawer collapsed hidden" aria-label="Scene Objects">
+    <button id="layerDrawerToggle" class="layer-drawer-tab" type="button" aria-expanded="false" title="Toggle Scene Objects Panel">
+        <svg class="drawer-chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6"></polyline>
+        </svg>
+        <span>Objects</span>
+    </button>
+
+    <div id="layerDrawerPanel" class="layer-drawer-panel">
+        <div class="layer-drawer-header">
+            <span class="layer-drawer-title">Scene Objects</span>
+            <div class="layer-presets">
+                <button id="layersAllOn" class="preset-btn" type="button">All</button>
+                <button id="layersMinimal" class="preset-btn" type="button">Minimal</button>
+                <button id="layersAllOff" class="preset-btn" type="button">None</button>
+            </div>
+        </div>
+        <div id="layerListContainer" class="layer-list"></div>
+    </div>
+</aside>
+
+</body>
+</html>
