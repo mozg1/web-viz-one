@@ -53,6 +53,8 @@ export class MainController {
         this.sampleBtn = document.getElementById("playDefault");
 
         this.playPauseBtn = document.getElementById("playAudio");
+        this.controlsHideBtn = document.getElementById("controlsHideBtn");
+        this.controlsShowBtn = document.getElementById("controlsShowBtn");
         this.muteBtn = document.getElementById("volumecontrol");
         this.volumeSlider = document.getElementById("volumeSlider");
         this.chooseInputBtn = document.getElementById("chooseInput");
@@ -176,10 +178,25 @@ export class MainController {
         }
     }
 
+    _setControlsCollapsed(collapsed) {
+        this._controlsCollapsed = Boolean(collapsed);
+        if (this.controlsBar) {
+            this.controlsBar.classList.toggle("controls-collapsed", this._controlsCollapsed);
+        }
+        if (this.controlsShowBtn) {
+            this.controlsShowBtn.classList.toggle("hidden", !this._controlsCollapsed);
+        }
+    }
+
     _showReadyOverlay() {
         this._setLoading(false);
         this.overlay.classList.remove("hidden");
         this.controlsBar.classList.add("hidden");
+        this.controlsBar.classList.remove("controls-collapsed");
+        this._controlsCollapsed = false;
+        if (this.controlsShowBtn) {
+            this.controlsShowBtn.classList.add("hidden");
+        }
         if (this.layerDrawer) {
             this.layerDrawer.classList.add("hidden");
         }
@@ -205,6 +222,7 @@ export class MainController {
         this._currentTrackName = label;
         this.overlay.classList.add("hidden");
         this.controlsBar.classList.remove("hidden");
+        this._setControlsCollapsed(false);
         if (this.layerDrawer) {
             this.layerDrawer.classList.remove("hidden");
         }
@@ -226,19 +244,27 @@ export class MainController {
     }
 
     async _startPlayback() {
-        const ok = await this.audioHandler.play();
-        if (ok) {
-            this.scene.activateAnimation();
-            if (this._currentTrackName && this.trackLabel) {
-                this.trackLabel.textContent = this._currentTrackName;
-                this.trackLabel.title = this._currentTrackName;
+        try {
+            const ok = await this.audioHandler.play();
+            if (ok) {
+                this.scene.activateAnimation();
+                if (this._currentTrackName && this.trackLabel) {
+                    this.trackLabel.textContent = this._currentTrackName;
+                    this.trackLabel.title = this._currentTrackName;
+                }
+            } else if (this.audioHandler.readyToPlay && !this.audioHandler.micAllowed) {
+                // Track ready, but browser requires a direct tap/click/Space to start audio
+                if (this.trackLabel) {
+                    const msg = `${this._currentTrackName} — tap Play to start`;
+                    this.trackLabel.textContent = msg;
+                    this.trackLabel.title = msg;
+                }
             }
-        } else if (this.audioHandler.readyToPlay && !this.audioHandler.micAllowed) {
-            // Track decoded cleanly, but browser requires a click/Space to start audio
+        } catch (err) {
+            console.error("Playback error:", err);
             if (this.trackLabel) {
-                const msg = `${this._currentTrackName} — click Play to start`;
-                this.trackLabel.textContent = msg;
-                this.trackLabel.title = msg;
+                this.trackLabel.textContent = err.message || "Audio playback failed";
+                this.trackLabel.title = this.trackLabel.textContent;
             }
         }
         this._updatePlayButton();
@@ -274,34 +300,31 @@ export class MainController {
         }
 
         try {
-            // Create AudioContext synchronously inside the drop/change gesture before any await
-            this.audioHandler.getOrCreateContext();
-            this._setLoading(true, `Validating & decoding "${file.name}"...`);
-            const buffer = await file.arrayBuffer();
-            if (!hasValidAudioSignature(buffer)) {
+            // Unlock Web Audio synchronously inside the tap/change/drop gesture
+            this.audioHandler.unlockForMobile();
+            this._setLoading(true, `Validating "${file.name}"...`);
+
+            // Read ONLY the first 32 bytes for magic-byte verification (instant, zero mobile RAM spike)
+            const headerBuffer = await file.slice(0, 32).arrayBuffer();
+            if (!hasValidAudioSignature(headerBuffer)) {
                 this._setLoading(false, `Rejected "${file.name}": file header does not match a valid audio format.`);
                 return;
             }
-            await this.audioHandler.loadArrayBuffer(buffer);
+
+            this.audioHandler.loadAudioFile(file);
             this._setLoading(false);
             await this._enterVisualizer(file.name, true);
         } catch (err) {
-            console.error("Audio decode failed:", err);
-            this._setLoading(false, `Could not decode audio: ${err.message}`);
+            console.error("Audio load failed:", err);
+            this._setLoading(false, `Could not load audio: ${err.message}`);
         }
     }
 
     _bindEvents() {
-        // Sample track button
+        // Sample track button — calls loadSampleTrack() and play() synchronously inside the tap gesture
         this.sampleBtn.addEventListener("click", async () => {
             try {
-                // Unlock AudioContext immediately inside the click gesture before async fetch/decode
-                const ctx = this.audioHandler.getOrCreateContext();
-                if (ctx.state === "suspended") ctx.resume().catch(() => {});
-
-                this._setLoading(true, "Loading sample track (Soulwriter - Aldous Huxley Was Right (2021))...");
-                await this.audioHandler.loadSampleTrack("music/AldousHuxleyWasRight2021_Master.mp3");
-                this._setLoading(false);
+                this.audioHandler.loadSampleTrack("music/AldousHuxleyWasRight2021_Master.mp3");
                 await this._enterVisualizer("Soulwriter - Aldous Huxley Was Right (2021)", true);
             } catch (err) {
                 console.error("Failed to load sample track:", err);
@@ -384,6 +407,26 @@ export class MainController {
                 await this._startPlayback();
             }
         });
+
+        // Collapse / restore main controls bar to bottom-left corner
+        if (this.controlsHideBtn) {
+            this.controlsHideBtn.addEventListener("click", () => {
+                this._setControlsCollapsed(true);
+            });
+        }
+        if (this.controlsShowBtn) {
+            this.controlsShowBtn.addEventListener("click", () => {
+                this._setControlsCollapsed(false);
+            });
+            ["pointerdown", "wheel"].forEach((evt) => {
+                this.controlsShowBtn.addEventListener(evt, (e) => e.stopPropagation());
+            });
+        }
+        if (this.controlsBar) {
+            ["pointerdown", "wheel"].forEach((evt) => {
+                this.controlsBar.addEventListener(evt, (e) => e.stopPropagation());
+            });
+        }
 
         // Back to input selector
         this.chooseInputBtn.addEventListener("click", () => {

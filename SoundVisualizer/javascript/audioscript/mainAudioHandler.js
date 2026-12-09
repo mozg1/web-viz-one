@@ -1,6 +1,12 @@
 /**
- * Modern Web Audio API handler (ES Module)
- * Supports bundled sample track, local file drag-and-drop / file picker, and live microphone input.
+ * Modern Web Audio API handler (ES Module) — Mobile & Desktop Ready
+ * Uses a streaming HTML5 <audio> element routed through MediaElementAudioSourceNode
+ * into a 3-band BiquadFilter EQ -> AnalyserNode -> GainNode -> Limiter -> Destination.
+ *
+ * Why HTML5 <audio> + MediaElementAudioSourceNode instead of decodeAudioData():
+ *  - Streams immediately via HTTP Range requests (no 18 MB wait / ~170 MB PCM RAM spike on iOS/Android)
+ *  - Plays cleanly inside mobile Safari & Android Chrome tap gestures
+ *  - Still feeds the exact same 3-band live EQ and real-time FFT AnalyserNode
  */
 
 class AudioHandler {
@@ -10,12 +16,16 @@ class AudioHandler {
         this.gainNode = null;
         this.limiter = null;
         this.eqNodes = null;
-        this.source = null;
+
+        this.audioEl = null;
+        this.mediaSource = null;
+        this._objectUrl = null;
+        this._unlocked = false;
+
         this.micStream = null;
         this.micSource = null;
-        this.audioBuffer = null;
 
-        // 3-band live DJ EQ state (in dB, applied BEFORE analyser so visuals + audio both react)
+        // 3-band live EQ state (in dB, applied BEFORE analyser so visuals + audio both react)
         this.eq = { low: 0, mid: 0, high: 0 };
         this.eqKilled = { low: false, mid: false, high: false };
 
@@ -35,16 +45,41 @@ class AudioHandler {
         this.isMuted = false;
         this.volume = 0.85;
 
-        this._startedAt = 0;
-        this._pausedAt = 0;
         this.onEnded = null;
     }
 
     /**
-     * Synchronously create the AudioContext if it does not exist yet.
-     * Note: decodeAudioData() works even while the context is suspended, so decoding
-     * should never block on resume().
+     * Synchronously creates AudioContext & plays a 1-sample silent buffer inside a user tap/click.
+     * Required on iOS Safari to unlock Web Audio reliably and honor playback audio session.
      */
+    unlockForMobile() {
+        // Tell iOS 17+ Safari to play Web Audio even if the physical ringer switch is muted
+        try {
+            if ("audioSession" in navigator && navigator.audioSession) {
+                navigator.audioSession.type = "playback";
+            }
+        } catch (_) {}
+
+        const ctx = this.getOrCreateContext();
+
+        if (ctx.state === "suspended" || ctx.state === "interrupted") {
+            ctx.resume().catch(() => {});
+        }
+
+        if (!this._unlocked) {
+            try {
+                const silentBuf = ctx.createBuffer(1, 1, 22050);
+                const silentSrc = ctx.createBufferSource();
+                silentSrc.buffer = silentBuf;
+                silentSrc.connect(ctx.destination);
+                silentSrc.start(0);
+                this._unlocked = true;
+            } catch (_) {}
+        }
+
+        return ctx;
+    }
+
     getOrCreateContext() {
         if (!this.audioContext) {
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -52,37 +87,27 @@ class AudioHandler {
                 throw new Error("The Web Audio API is not supported in this browser.");
             }
             this.audioContext = new AudioCtx();
+            this.sampleRate = this.audioContext.sampleRate || 44100;
         }
         return this.audioContext;
     }
 
-    /**
-     * Attempts to resume a suspended AudioContext without hanging forever if the browser
-     * (e.g. Firefox after a drag-and-drop event) withholds autoplay until a click/key gesture.
-     * Returns true if the context is running, false if still suspended.
-     */
-    async tryResumeContext(timeoutMs = 200) {
+    async tryResumeContext(timeoutMs = 250) {
         const ctx = this.getOrCreateContext();
         if (ctx.state === "running") return true;
 
         try {
-            const resumePromise = ctx.resume();
             await Promise.race([
-                resumePromise,
+                ctx.resume(),
                 new Promise((resolve) => setTimeout(resolve, timeoutMs))
             ]);
-        } catch (_) {
-            // Browser rejected resume outside a user gesture
-        }
+        } catch (_) {}
 
         return ctx.state === "running";
     }
 
-    /**
-     * Backwards-compatible alias that ensures the context exists and attempts a non-blocking resume.
-     */
     async ensureContext() {
-        const ctx = this.getOrCreateContext();
+        const ctx = this.unlockForMobile();
         await this.tryResumeContext();
         return ctx;
     }
@@ -90,7 +115,7 @@ class AudioHandler {
     /**
      * Set up a clean single-path audio graph with a 3-band BiquadFilter EQ BEFORE analyser
      * so every live remix adjustment affects BOTH the audio and the 3D FFT visualization:
-     *   track: source -> eqLow -> eqMid -> eqHigh -> analyser -> gainNode -> limiter -> destination
+     *   track: audioEl (mediaSource) -> eqLow -> eqMid -> eqHigh -> analyser -> gainNode -> limiter -> destination
      *   mic:   micSource -> eqLow -> eqMid -> eqHigh -> analyser (no speaker routing = zero feedback)
      */
     _initNodes() {
@@ -138,6 +163,36 @@ class AudioHandler {
 
             this.gainNode.connect(this.limiter);
             this.limiter.connect(this.audioContext.destination);
+        }
+
+        if (!this.audioEl) {
+            const el = document.createElement("audio");
+            el.crossOrigin = "anonymous";
+            el.loop = true;
+            el.preload = "auto";
+            el.playsInline = true;
+            el.setAttribute("playsinline", "");
+            el.setAttribute("webkit-playsinline", "");
+
+            el.addEventListener("playing", () => {
+                this.isPlaying = true;
+                this.isPaused = false;
+            });
+            el.addEventListener("pause", () => {
+                if (!this.micAllowed) {
+                    this.isPlaying = false;
+                    this.isPaused = true;
+                }
+            });
+            el.addEventListener("ended", () => {
+                if (!el.loop && this.onEnded) {
+                    this.onEnded();
+                }
+            });
+
+            this.audioEl = el;
+            // createMediaElementSource must only be called ONCE per <audio> element
+            this.mediaSource = this.audioContext.createMediaElementSource(el);
         }
     }
 
@@ -188,18 +243,24 @@ class AudioHandler {
         };
     }
 
-    _disconnectSources() {
-        if (this.source) {
+    _disconnectInputs() {
+        if (this.audioEl) {
             try {
-                this.source.onended = null;
-                this.source.stop();
-            } catch (_) {
-                // Source may not have started or already stopped
-            }
-            try {
-                this.source.disconnect();
+                this.audioEl.pause();
+                this.audioEl.removeAttribute("src");
+                this.audioEl.load();
             } catch (_) {}
-            this.source = null;
+        }
+
+        if (this._objectUrl) {
+            URL.revokeObjectURL(this._objectUrl);
+            this._objectUrl = null;
+        }
+
+        if (this.mediaSource) {
+            try {
+                this.mediaSource.disconnect();
+            } catch (_) {}
         }
 
         if (this.micSource) {
@@ -227,60 +288,71 @@ class AudioHandler {
         const binCount = this.analyser.frequencyBinCount;
         this.freqByteData = new Uint8Array(binCount);
         this.timeFloatData = new Float32Array(binCount);
+        this.sampleRate = this.audioContext.sampleRate || 44100;
         this.calculateFreqSections();
         this.readyToPlay = true;
     }
 
-    async loadSampleTrack(url = "music/AldousHuxleyWasRight2021_Master.mp3") {
-        this.getOrCreateContext();
-        this.stop();
+    /**
+     * Prepare a streaming URL (e.g. bundled MP3) synchronously inside the user gesture
+     * so mobile Safari & Android Chrome can call play() immediately with zero async delay.
+     */
+    loadTrackUrl(url, isSample = true) {
+        this.unlockForMobile();
+        this._disconnectInputs();
         this._initNodes();
 
-        const response = await fetch(url);
-        if (!response.ok) {
-            throw new Error(`Failed to fetch sample track (${response.status} ${response.statusText})`);
-        }
-        const arrayBuffer = await response.arrayBuffer();
-        const decoded = await this.audioContext.decodeAudioData(arrayBuffer);
+        this.mediaSource.connect(this.eqNodes.low);
+        this.analyser.connect(this.gainNode);
 
-        this.audioBuffer = decoded;
-        this.sampleRate = decoded.sampleRate;
-        this.isSampleTrack = true;
+        this.audioEl.src = url;
+        this.audioEl.currentTime = 0;
+
+        this.isSampleTrack = isSample;
         this.micAllowed = false;
-        this._pausedAt = 0;
+        this.isPlaying = false;
         this.isPaused = false;
 
         this._initBuffers();
-        return decoded;
     }
 
-    async loadArrayBuffer(arrayBuffer) {
-        // Do NOT block on resume() here — decodeAudioData works while suspended
-        // and Firefox hangs resume() indefinitely if called from a drop event.
-        this.getOrCreateContext();
-        this.stop();
+    /**
+     * Convenience wrapper for the bundled sample track.
+     */
+    loadSampleTrack(url = "music/Normlicht-DownThePits.mp3") {
+        this.loadTrackUrl(url, true);
+    }
+
+    /**
+     * Load a user-selected local File directly via Blob URL (no 170 MB PCM decode spike!).
+     */
+    loadAudioFile(file) {
+        this.unlockForMobile();
+        this._disconnectInputs();
         this._initNodes();
 
-        const decoded = await this.audioContext.decodeAudioData(arrayBuffer.slice(0));
+        this._objectUrl = URL.createObjectURL(file);
+        this.mediaSource.connect(this.eqNodes.low);
+        this.analyser.connect(this.gainNode);
 
-        this.audioBuffer = decoded;
-        this.sampleRate = decoded.sampleRate;
+        this.audioEl.src = this._objectUrl;
+        this.audioEl.currentTime = 0;
+
         this.isSampleTrack = false;
         this.micAllowed = false;
-        this._pausedAt = 0;
+        this.isPlaying = false;
         this.isPaused = false;
 
         this._initBuffers();
-        return decoded;
     }
 
     async setMicrophone() {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            throw new Error("Microphone access (navigator.mediaDevices.getUserMedia) is unavailable. Open via localhost or HTTPS.");
+            throw new Error("Microphone access is unavailable in this browser or requires HTTPS.");
         }
 
         await this.ensureContext();
-        this.stop();
+        this._disconnectInputs();
         this._initNodes();
 
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -289,7 +361,6 @@ class AudioHandler {
         // Connect mic through 3-band EQ -> analyser ONLY (never to destination) to prevent feedback
         this.micSource.connect(this.eqNodes.low);
 
-        this.sampleRate = this.audioContext.sampleRate;
         this.micAllowed = true;
         this.isSampleTrack = false;
         this.isPlaying = true;
@@ -301,85 +372,60 @@ class AudioHandler {
 
     async play() {
         if (!this.readyToPlay) return false;
-
-        const running = await this.tryResumeContext();
-        if (!running) {
-            // Browser blocked autoplay (e.g. Firefox after drag-and-drop); wait for explicit Play click
-            this.isPlaying = false;
-            this.isPaused = true;
-            return false;
-        }
+        this.unlockForMobile();
 
         if (this.micAllowed) {
+            await this.tryResumeContext();
             this.isPlaying = true;
             this.isPaused = false;
             return true;
         }
 
-        if (!this.audioBuffer) return false;
+        if (!this.audioEl || !this.audioEl.src) return false;
 
-        if (this.source) {
-            try {
-                this.source.onended = null;
-                this.source.stop();
-                this.source.disconnect();
-            } catch (_) {}
-        }
-
-        this._initNodes();
         try {
-            this.analyser.disconnect();
-        } catch (_) {}
+            // Kick off <audio>.play() directly inside the user gesture for iOS Safari / Android Chrome
+            const playPromise = this.audioEl.play();
+            const ctxRunning = await this.tryResumeContext();
+            await playPromise;
 
-        this.source = this.audioContext.createBufferSource();
-        this.source.buffer = this.audioBuffer;
-        this.source.loop = true;
-
-        this.source.connect(this.eqNodes.low);
-        this.analyser.connect(this.gainNode);
-
-        const offset = this._pausedAt % this.audioBuffer.duration;
-        this.source.start(0, offset);
-        this._startedAt = this.audioContext.currentTime - offset;
-        this.isPlaying = true;
-        this.isPaused = false;
-
-        this.source.onended = () => {
-            if (this.isPlaying && !this.isPaused && this.onEnded) {
-                this.onEnded();
+            if (!ctxRunning && this.audioContext.state !== "running") {
+                this.audioEl.pause();
+                this.isPlaying = false;
+                this.isPaused = true;
+                return false;
             }
-        };
 
-        return true;
+            this.isPlaying = true;
+            this.isPaused = false;
+            return true;
+        } catch (err) {
+            // Autoplay blocked (e.g. Firefox after drag-and-drop) or unsupported codec
+            if (err && err.name === "NotSupportedError") {
+                throw new Error("This audio format is not supported by your mobile browser (try MP3, WAV, or M4A).");
+            }
+            this.isPlaying = false;
+            this.isPaused = true;
+            return false;
+        }
     }
 
     pause() {
-        if (!this.isPlaying || this.micAllowed) return;
-
-        if (this.source && this.audioContext) {
-            this._pausedAt = this.audioContext.currentTime - this._startedAt;
-            try {
-                this.source.onended = null;
-                this.source.stop();
-                this.source.disconnect();
-            } catch (_) {}
-            this.source = null;
+        if (this.micAllowed) return;
+        if (this.audioEl) {
+            this.audioEl.pause();
         }
-
         this.isPlaying = false;
         this.isPaused = true;
     }
 
     stop() {
-        this._disconnectSources();
+        this._disconnectInputs();
         this.readyToPlay = false;
         this.isPlaying = false;
         this.isPaused = false;
         this.micAllowed = false;
         this.isSampleTrack = false;
-        this.audioBuffer = null;
-        this._pausedAt = 0;
-        this._startedAt = 0;
     }
 
     setVolume(value) {
@@ -399,8 +445,8 @@ class AudioHandler {
     }
 
     getSongLength() {
-        if (this.audioBuffer) {
-            return this.audioBuffer.duration;
+        if (this.audioEl && Number.isFinite(this.audioEl.duration) && this.audioEl.duration > 0) {
+            return this.audioEl.duration;
         }
         return 180;
     }

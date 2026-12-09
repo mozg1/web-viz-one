@@ -16,8 +16,8 @@
     }
     </script>
 
-    <link rel="stylesheet" type="text/css" href="stylesheets/style.css?v=5">
-    <script type="module" src="visualizer.js?v=5"></script>
+    <link rel="stylesheet" type="text/css" href="stylesheets/style.css?v=7">
+    <script type="module" src="visualizer.js?v=7"></script>
 </head>
 <body>
 
@@ -79,6 +79,12 @@
 
         <input type="range" id="volumeSlider" min="0" max="1" step="0.01" value="0.85" aria-label="Volume">
         <span id="trackLabel" class="track-label"></span>
+
+        <button id="controlsHideBtn" class="hud-icon-btn controls-hide-btn" type="button" aria-label="Hide controls" title="Hide controls to bottom-left">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+        </button>
     </div>
 
     <div class="controls-right">
@@ -109,6 +115,14 @@
         <button id="chooseInput" class="hud-btn" type="button">Select input</button>
     </div>
 </div>
+
+<!-- Bottom-Left Collapsed Controls Tab (shown when main controls are hidden) -->
+<button id="controlsShowBtn" class="controls-restore-tab hidden" type="button" aria-label="Show controls" title="Show main controls">
+    <span>Controls</span>
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+</button>
 
 <!-- Top-Left Slide-Out 3-Band Live EQ Drawer -->
 <aside id="eqDrawer" class="eq-drawer collapsed hidden" aria-label="3-Band Live EQ">

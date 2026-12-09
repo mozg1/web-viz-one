@@ -23,7 +23,8 @@ async function init() {
             antialias: true,
             powerPreference: "high-performance"
         });
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        const isMobile = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
         renderer.setSize(width, height);
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = 1.1;

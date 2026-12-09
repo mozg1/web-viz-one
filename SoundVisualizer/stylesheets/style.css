@@ -236,6 +236,47 @@ body {
     border: 1px solid var(--panel-border);
     backdrop-filter: blur(12px);
     box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+    transition: opacity 0.24s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#controls.controls-collapsed {
+    opacity: 0;
+    transform: translate(-100vw, 24px);
+    pointer-events: none;
+}
+
+.controls-restore-tab {
+    position: fixed;
+    bottom: 16px;
+    left: 0;
+    z-index: 30;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 9px 10px 9px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-left: none;
+    border-radius: 0 10px 10px 0;
+    background: rgba(58, 62, 74, 0.66);
+    backdrop-filter: blur(12px);
+    color: #e2e8f0;
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    cursor: pointer;
+    box-shadow: 6px 6px 20px rgba(0, 0, 0, 0.35);
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.controls-restore-tab:hover {
+    background: rgba(78, 84, 99, 0.78);
+    color: #ffffff;
+}
+
+.controls-hide-btn {
+    margin-left: auto;
+    width: 30px;
+    height: 30px;
 }
 
 .controls-left {
@@ -281,6 +322,12 @@ body {
 .hud-btn.primary {
     border-color: rgba(34, 211, 238, 0.55);
     color: var(--accent-cyan);
+}
+
+/* Fixed width so switching between Pause / Play / Live Mic never shifts the controls row */
+#playAudio {
+    min-width: 82px;
+    text-align: center;
 }
 
 .hud-btn:disabled {
