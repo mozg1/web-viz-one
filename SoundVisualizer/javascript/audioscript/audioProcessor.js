@@ -62,19 +62,24 @@ export class AudioProcessor {
         }
         const rawAvg = activeEnd > 0 ? activeSum / (activeEnd * 255) : 0;
 
+        // Compensate for AnalyserNode's 70 dB logarithmic compression so the volume fader
+        // scales visual intensity proportionally across its entire 0..1.4 travel
+        const faderScale = ah.volume <= 0 ? 0 : Math.min(1.35, Math.pow(ah.volume, 0.85));
+        this._visualScale = faderScale;
+
         // Slight mic boost if needed, clamped cleanly to [0, 1]
         const boost = ah.micAllowed ? 1.35 : 1.0;
-        this.freqAverage = Math.min(1.0, rawAvg * boost);
+        this.freqAverage = Math.min(1.0, rawAvg * boost * faderScale);
         this.smoothedAverage += (this.freqAverage - this.smoothedAverage) * 0.22;
 
         // Per-band normalized energies
-        this.bands.subbass = this._bandAverage(0, sections[0]);
-        this.bands.bass = this._bandAverage(sections[0], sections[1]);
-        this.bands.lowMid = this._bandAverage(sections[1], sections[2]);
-        this.bands.mid = this._bandAverage(sections[2], sections[3]);
-        this.bands.upperMid = this._bandAverage(sections[3], sections[4]);
-        this.bands.high = this._bandAverage(sections[4], sections[5]);
-        this.bands.ultraHigh = this._bandAverage(sections[5], sections[6]);
+        this.bands.subbass = Math.min(1.0, this._bandAverage(0, sections[0]) * faderScale);
+        this.bands.bass = Math.min(1.0, this._bandAverage(sections[0], sections[1]) * faderScale);
+        this.bands.lowMid = Math.min(1.0, this._bandAverage(sections[1], sections[2]) * faderScale);
+        this.bands.mid = Math.min(1.0, this._bandAverage(sections[2], sections[3]) * faderScale);
+        this.bands.upperMid = Math.min(1.0, this._bandAverage(sections[3], sections[4]) * faderScale);
+        this.bands.high = Math.min(1.0, this._bandAverage(sections[4], sections[5]) * faderScale);
+        this.bands.ultraHigh = Math.min(1.0, this._bandAverage(sections[5], sections[6]) * faderScale);
 
         this._detectKick();
     }
@@ -129,7 +134,7 @@ export class AudioProcessor {
         const clamped = Math.max(0, Math.min(1, t));
         // Logarithmic curve spreads bass/low-mid across more surface area
         const idx = Math.floor(Math.pow(clamped, 1.85) * maxUsefulBin);
-        return this.freqData[idx] / 255;
+        return Math.min(1.0, (this.freqData[idx] / 255) * (this._visualScale ?? 1));
     }
 
     /**
@@ -145,7 +150,7 @@ export class AudioProcessor {
         );
         const clamped = Math.max(0, Math.min(1, t));
         const idx = Math.floor(Math.pow(clamped, 1.55) * maxBassBin);
-        const raw = this.freqData[idx] / 255;
+        const raw = Math.min(1.0, (this.freqData[idx] / 255) * (this._visualScale ?? 1));
         const highRolloff = 1.0 - clamped * 0.72;
         return Math.pow(raw, 1.85) * highRolloff;
     }

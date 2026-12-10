@@ -13,7 +13,8 @@ class AudioHandler {
     constructor() {
         this.audioContext = null;
         this.analyser = null;
-        this.gainNode = null;
+        this.volumeGainNode = null;
+        this.gainNode = null; // post-analyser speaker mute stage
         this.limiter = null;
         this.eqNodes = null;
 
@@ -43,7 +44,7 @@ class AudioHandler {
         this.micAllowed = false;
         this.isSampleTrack = false;
         this.isMuted = false;
-        this.volume = 0.85;
+        this.volume = 1.0;
 
         this.onEnded = null;
     }
@@ -113,10 +114,10 @@ class AudioHandler {
     }
 
     /**
-     * Set up a clean single-path audio graph with a 3-band BiquadFilter EQ BEFORE analyser
-     * so every live remix adjustment affects BOTH the audio and the 3D FFT visualization:
-     *   track: audioEl (mediaSource) -> eqLow -> eqMid -> eqHigh -> analyser -> gainNode -> limiter -> destination
-     *   mic:   micSource -> eqLow -> eqMid -> eqHigh -> analyser (no speaker routing = zero feedback)
+     * Set up a clean single-path audio graph with 3-band EQ AND volumeGain BEFORE analyser
+     * so both live EQ and the volume bar directly drive the 3D FFT visualization:
+     *   track: audioEl -> eqLow -> eqMid -> eqHigh -> volumeGainNode -> analyser -> gainNode(mute) -> limiter -> destination
+     *   mic:   micSource -> eqLow -> eqMid -> eqHigh -> volumeGainNode -> analyser (no speaker routing = zero feedback)
      */
     _initNodes() {
         if (!this.analyser) {
@@ -125,6 +126,12 @@ class AudioHandler {
             this.analyser.smoothingTimeConstant = this.smoothingTimeConstant;
             this.analyser.minDecibels = -85;
             this.analyser.maxDecibels = -15;
+        }
+
+        if (!this.volumeGainNode) {
+            this.volumeGainNode = this.audioContext.createGain();
+            this.volumeGainNode.gain.value = this._volumeToAudioGain(this.volume);
+            this.volumeGainNode.connect(this.analyser);
         }
 
         if (!this.eqNodes) {
@@ -143,17 +150,18 @@ class AudioHandler {
 
             low.connect(mid);
             mid.connect(high);
-            high.connect(this.analyser);
+            high.connect(this.volumeGainNode);
 
             this.eqNodes = { low, mid, high };
             this._applyAllEqBands();
         }
 
         if (!this.gainNode) {
+            // Post-analyser mute gate (1 = unmuted, 0 = muted) so speaker mute doesn't break the graph
             this.gainNode = this.audioContext.createGain();
-            this.gainNode.gain.value = this.isMuted ? 0 : this.volume;
+            this.gainNode.gain.value = this.isMuted ? 0 : 1;
 
-            // Gentle master limiter prevents harsh speaker clipping when boosting EQ bands
+            // Gentle master limiter prevents harsh speaker clipping when boosting EQ or gain
             this.limiter = this.audioContext.createDynamicsCompressor();
             this.limiter.threshold.value = -3;
             this.limiter.knee.value = 6;
@@ -355,10 +363,18 @@ class AudioHandler {
         this._disconnectInputs();
         this._initNodes();
 
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        const stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false
+            },
+            video: false
+        });
+        await this.tryResumeContext();
         this.micStream = stream;
         this.micSource = this.audioContext.createMediaStreamSource(stream);
-        // Connect mic through 3-band EQ -> analyser ONLY (never to destination) to prevent feedback
+        // Connect mic through 3-band EQ -> volumeGain -> analyser ONLY (never to destination)
         this.micSource.connect(this.eqNodes.low);
 
         this.micAllowed = true;
@@ -428,17 +444,24 @@ class AudioHandler {
         this.isSampleTrack = false;
     }
 
+    _volumeToAudioGain(val) {
+        if (val <= 0) return 0;
+        // Perceptual fader curve (1.0 = unity 0 dB; < 1 attenuates smoothly; > 1 up to 1.4 boosts quiet sources)
+        return Math.pow(val, 2.0);
+    }
+
     setVolume(value) {
-        this.volume = Math.max(0, Math.min(1, value));
-        if (this.gainNode && this.audioContext && !this.isMuted) {
-            this.gainNode.gain.setTargetAtTime(this.volume, this.audioContext.currentTime, 0.02);
+        this.volume = Math.max(0, Math.min(1.4, Number(value) || 0));
+        if (this.volumeGainNode && this.audioContext) {
+            const gain = this._volumeToAudioGain(this.volume);
+            this.volumeGainNode.gain.setTargetAtTime(gain, this.audioContext.currentTime, 0.02);
         }
     }
 
     toggleMute() {
         this.isMuted = !this.isMuted;
         if (this.gainNode && this.audioContext) {
-            const target = this.isMuted ? 0 : this.volume;
+            const target = this.isMuted ? 0 : 1;
             this.gainNode.gain.setTargetAtTime(target, this.audioContext.currentTime, 0.02);
         }
         return this.isMuted;
